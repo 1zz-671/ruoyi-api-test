@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 虚拟环境（绝不提交，体积大且含本地路径）
+.venv/
+venv/
+
+# 日志与运行产物
+logs/
+*.log
+
+# Allure 报告（由 allure-results 重新生成，不提交）
+report/allure-report/
+report/allure-results/
+
+# 系统/IDE
+.DS_Store
+.idea/
+.vscode/

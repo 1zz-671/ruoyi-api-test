@@ -1,0 +1,20 @@
+# 环境配置：被测系统地址、数据库连接、账号
+# 可按 dev/test/prod 多环境扩展
+
+env: test
+
+base_url: http://localhost:8080
+
+# 登录账号（RuoYi-Vue 默认）
+admin:
+  username: admin
+  password: admin123
+
+# MySQL 数据库配置（用于数据入库校验）
+mysql:
+  host: localhost
+  port: 3306
+  user: root
+  password: password
+  database: ry-vue
+  charset: utf8mb4

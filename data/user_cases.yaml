@@ -1,0 +1,41 @@
+# 用户新增接口测试数据（数据驱动）
+# 每条：name=用例名, data=请求体, expect=期望返回码
+- name: 正常新增用户成功
+  data:
+    userName: test_user_01
+    nickName: 测试用户01
+    password: Test@123456
+    email: test01@ruoyi.com
+    phonenumber: "13800000001"
+    status: "0"
+  expect:
+    code: 200
+
+- name: 用户名为空新增失败
+  data:
+    userName: ""
+    nickName: 测试用户02
+    password: Test@123456
+  expect:
+    code: 500
+
+- name: 密码长度不足新增失败
+  # 已知缺陷：后端未校验密码长度（应为 BUG-001）
+  xfail: true
+  data:
+    userName: test_user_03
+    nickName: 测试用户03
+    password: "123"
+  expect:
+    code: 500
+
+- name: 手机号格式错误新增失败
+  # 已知缺陷：后端未校验手机号格式（应为 BUG-002）
+  xfail: true
+  data:
+    userName: test_user_04
+    nickName: 测试用户04
+    password: Test@123456
+    phonenumber: "abcdef"
+  expect:
+    code: 500

@@ -1,0 +1,30 @@
+# 登录接口测试数据（数据驱动）
+# 每条：name=用例名, data=请求参数, expect=期望
+- name: 正确的账号密码登录成功
+  data:
+    username: admin
+    password: admin123
+  expect:
+    code: 200
+    has_token: true
+
+- name: 密码错误登录失败
+  data:
+    username: admin
+    password: wrong_pwd
+  expect:
+    code: 500
+
+- name: 用户名为空
+  data:
+    username: ""
+    password: admin123
+  expect:
+    code: 500
+
+- name: 不存在的用户
+  data:
+    username: no_user_xxx
+    password: admin123
+  expect:
+    code: 500

@@ -1,0 +1,8 @@
+# RuoYi-Vue 接口自动化测试框架依赖
+# 安装：pip install -r requirements.txt
+
+pytest==8.2.2            # 测试框架，支持 fixture、参数化
+requests==2.32.3         # HTTP 请求库
+allure-pytest==2.13.2    # Allure 报告集成（需另装 allure 命令行工具）
+PyMySQL==1.1.1           # MySQL 数据库校验（数据入库双重断言）
+PyYAML==6.0.1            # YAML 测试数据读取（数据驱动）
