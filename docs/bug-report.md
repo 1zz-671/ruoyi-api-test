@@ -63,21 +63,22 @@
 
 ---
 
-## BUG-004｜新增用户未过滤 userId，前端传的主键被直接写入（批量赋值 / Mass Assignment）
+## BUG-004｜新增用户未忽略请求体 userId，导致主键冲突（主键可控 / 主键污染）
 
 | 字段 | 内容 |
 |---|---|
-| **缺陷标题** | `POST /system/user` 请求体里传 `userId` 会被当作主键写入，绕过数据库自增 |
+| **缺陷标题** | `POST /system/user` 请求体里传 `userId` 不会被后端忽略，会被当作主键去 INSERT |
 | **所属模块** | 系统管理 / 用户管理 |
 | **接口** | `POST /system/user` |
-| **严重程度** | 高（安全：可篡改主键、可能造成主键冲突或覆盖既有数据） |
-| **优先级** | 高 |
+| **严重程度** | 中（主键可控/主键污染；**实测不覆盖既有数据**） |
+| **优先级** | 中 |
 | **前置条件** | 已登录，获取有效 token |
-| **复现步骤** | 1. 携带 admin token 调用 `POST /system/user`<br>2. 请求体传 `{"userName":"x","password":"...","userId":99999}`<br>3. 观察返回并查库 |
-| **预期结果** | 后端忽略请求体中的 `userId`，用数据库自增主键写入 |
-| **实际结果** | `user_id=99999` 被直接写入主键（绕过自增）。实测 `del_flag`、`user_type` 等字段后端正确忽略，唯独 `userId` 未过滤 |
-| **自动化用例** | `cases/test_user.py::test_mass_assignment`（strict xfail 标记） |
-| **发现方式** | 批量赋值（过度参数化）安全测试：故意在请求体夹带 `admin`/`delFlag`/`userId`/`roleIds`，逐字段核对落库值 |
+| **复现步骤** | 1. 携带 admin token 调用 `POST /system/user`<br>2. 请求体传 `{"userName":"x","password":"...","userId":1}`（1 为已存在的管理员主键）<br>3. 观察返回 |
+| **预期结果** | 后端忽略请求体中的 `userId`，用数据库自增主键写入，返回 `code=200` |
+| **实际结果** | 后端把 `userId=1` 当主键 INSERT，因主键已存在而冲突，返回 `code=500`。若改用一个未占用的大 ID（如 99999），则该行会被直接写入主键、绕过自增。 |
+| **真实影响** | ① 自增主键跳号；② 占位冲突（用已存在主键触发 500）；③ 绕过预期 ID 生成策略。**注：实测不会覆盖既有用户**——主键已存在时 INSERT 直接报错，不会 UPDATE。 |
+| **自动化用例** | `cases/test_user.py::test_mass_assignment`（strict xfail 标记；用已存在主键 `userId=1` 稳定复现，可无限重跑不残留） |
+| **发现方式** | 批量赋值（过度参数化）安全测试：故意在请求体夹带 `userId`，核对后端是否忽略 |
 | **建议修复** | 后端新增用户实体上对 `userId` 加 `@JsonIgnore`，或在 Service 层显式置空后再插入 |
 
 ---
@@ -86,4 +87,4 @@
 
 - 对比验证：**用户名为空**的场景（`userName=""`）能正确触发后端 `MethodArgumentNotValidException` 返回 500，说明框架校验机制存在，但**密码长度、手机号格式、角色 menuIds、用户 userId 四处校验/兜底缺失**。
 - 四条缺陷均已在自动化用例中以 `strict xfail` 标记：真实执行请求、真实预期失败，不阻塞 CI 流水线；开发修复后对应用例将转为 XPASS → PASS。
-- 安全专项：`test_horizontal_escalation`（水平越权 IDOR）实测普通账号被 403 拦截、未泄露他人详情，后端此项安全控制有效；`test_mass_assignment` 则暴露了 BUG-004。
+- 权限专项：`test_vertical_permission_denied`（纵向权限 / RBAC，非水平越权）实测普通账号无 `system:user:query` 权限访问用户详情被 403 拦截，后端此项授权控制有效；真正的"同权限用户间水平数据隔离"（受部门数据范围限制）属进阶场景，当前未覆盖。`test_mass_assignment` 暴露了 BUG-004。
