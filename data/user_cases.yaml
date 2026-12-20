@@ -1,8 +1,9 @@
 # 用户新增接口测试数据（数据驱动）
-# 每条：name=用例名, data=请求体, expect=期望返回码
+# 每条：name=用例名, data=请求体, expect=期望返回码/错误提示
+# 说明：正向用例的 userName 会在代码层自动唯一化（时间戳+uuid），可重复执行
 - name: 正常新增用户成功
   data:
-    userName: test_user_01
+    userName: test_user
     nickName: 测试用户01
     password: Test@123456
     email: test01@ruoyi.com
@@ -18,24 +19,37 @@
     password: Test@123456
   expect:
     code: 500
+    msg: "账号不能为空"
 
 - name: 密码长度不足新增失败
-  # 已知缺陷：后端未校验密码长度（应为 BUG-001）
+  # 已知缺陷：后端未校验密码长度（BUG-001，见 docs/bug-report.md）
+  # 预期失败（strict xfail）：实际后端返回 200 放行短密码
   xfail: true
   data:
-    userName: test_user_03
+    userName: test_user_short_pwd
     nickName: 测试用户03
     password: "123"
   expect:
     code: 500
 
 - name: 手机号格式错误新增失败
-  # 已知缺陷：后端未校验手机号格式（应为 BUG-002）
+  # 已知缺陷：后端未校验手机号格式（BUG-002，见 docs/bug-report.md）
+  # phonenumber 用占位符 ${BAD_PHONE}，代码层替换为随机非法串，避免脏数据污染
   xfail: true
   data:
-    userName: test_user_04
+    userName: test_user_bad_phone
     nickName: 测试用户04
     password: Test@123456
-    phonenumber: "abcdef"
+    phonenumber: "${BAD_PHONE}"
   expect:
     code: 500
+
+- name: 邮箱格式错误新增失败
+  data:
+    userName: test_user_bad_email
+    nickName: 测试用户05
+    password: Test@123456
+    email: "not-an-email"
+  expect:
+    code: 500
+    msg: "邮箱"

@@ -29,6 +29,7 @@ class DbUtils:
             database=cfg["database"],
             charset=cfg.get("charset", "utf8mb4"),
             cursorclass=pymysql.cursors.DictCursor,  # 返回字典形式，便于按字段取值
+            autocommit=True,  # 关键：关闭事务快照，否则 REPEATABLE READ 下看不到后端刚提交的数据
         )
 
     def query_one(self, sql, args=None):

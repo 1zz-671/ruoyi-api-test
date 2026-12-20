@@ -6,56 +6,63 @@ on:
   pull_request:
     branches: [ main, master ]
 
+# 说明（据评审）：
+# 真实 E2E 依赖被测系统（RuoYi 后端 + MySQL + Redis），云端 runner 没有，
+# 因此本 CI 拆为两档：
+#   ① framework-test：纯框架自测（语法导入、配置加载、YAML 解析），不依赖被测系统，
+#      这一档 continue-on-error: false，作为真正的质量门禁
+#   ② e2e-test：真实接口回归，需要被测系统可访问（通过环境变量注入地址），
+#      当前演示环境被测系统不在 runner 上，故 continue-on-error: true，
+#      稳定部署到测试环境后改为 false
 jobs:
-  api-test:
+  framework-test:
+    name: 框架自测（语法/导入/YAML解析）
     runs-on: ubuntu-latest
     steps:
-      # 1. 拉代码
       - uses: actions/checkout@v4
 
-      # 2. 装 Python
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      # 3. 装依赖
       - name: 安装依赖
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      # 4. 执行接口自动化（需被测系统可通过环境变量指向）
-      #    本地跑时请用 config/config.yaml；CI 里通过环境变量注入被测地址
-      - name: 运行 pytest 接口测试
-        run: python run.py
-        continue-on-error: true   # 演示阶段先不阻断，稳定后改为 false 做质量门禁
+      - name: 语法编译检查（所有 .py）
+        run: python -m compileall common api cases ui -q
 
-      # 5. 留存 Allure 结果产物，便于线下查看
-      - name: 上传 Allure 结果
-        uses: actions/upload-artifact@v4
-        with:
-          name: allure-results
-          path: ruoyi-api-test/report/allure-results
+      - name: YAML 数据可解析性检查
+        run: python -c "from common.yaml_reader import load_cases; [load_cases(f) for f in ['login_cases.yaml','user_cases.yaml']]; print('YAML OK')"
 
-  # 说明：UI 冒烟（Playwright）单独一个 job，首版收敛到单浏览器 chromium
-  ui-smoke:
+  e2e-test:
+    name: 接口回归（需被测系统）
     runs-on: ubuntu-latest
-    needs: api-test
+    needs: framework-test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: 装依赖
+
+      - name: 安装依赖
         run: |
-          pip install playwright pytest
-          playwright install chromium   # 首版只装 chromium，避免 webkit 系统依赖阻塞
-      - name: 跑 UI 冒烟
-        run: pytest ui/tests -m ui --tracing=on
+          pip install -r requirements.txt
+
+      - name: 复制配置模板
+        run: cp config/config.example.yaml config/config.yaml
+
+      # 被测系统地址通过环境变量注入；当前未部署，故不阻断
+      - name: 运行 pytest 接口测试
+        env:
+          RUOYI_BASE_URL: ${{ secrets.RUOYI_BASE_URL }}
+          RUOYI_MYSQL_HOST: ${{ secrets.RUOYI_MYSQL_HOST }}
+        run: python -m pytest cases -v
         continue-on-error: true
-      - name: 上传失败 trace
+
+      - name: 上传 Allure 结果（路径修正：仓库根就是 ruoyi-api-test）
         uses: actions/upload-artifact@v4
-        if: failure()
         with:
-          name: playwright-traces
-          path: ui/tests/test-results/
+          name: allure-results
+          path: report/allure-results

@@ -1,0 +1,30 @@
+# ============================================================
+# 配置模板（本文件入库）
+# 使用方法：复制为 config.yaml 并填写本地值
+#   cp config.example.yaml config/config.yaml
+# 所有敏感项均可用环境变量覆盖（优先级高于本文件）：
+#   RUOYI_BASE_URL / RUOYI_ADMIN_USERNAME / RUOYI_ADMIN_PASSWORD
+#   RUOYI_MYSQL_HOST / RUOYI_MYSQL_PORT / RUOYI_MYSQL_USER
+#   RUOYI_MYSQL_PASSWORD / RUOYI_MYSQL_DATABASE
+# ============================================================
+
+env: test
+
+base_url: http://localhost:8080
+
+# 登录账号（RuoYi-Vue 默认演示账号，生产环境必须改）
+admin:
+  username: admin
+  password: admin123
+
+# MySQL 数据库配置（用于数据入库双重断言）
+mysql:
+  host: localhost
+  port: 3306
+  user: root
+  password: password
+  database: ry-vue
+  charset: utf8mb4
+
+# UI 自动化（Playwright）被测前端地址
+ui_base_url: http://localhost:80

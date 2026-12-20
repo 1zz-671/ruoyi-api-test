@@ -1,10 +1,30 @@
 """
-HTTP 请求封装：统一 base_url、token 注入、日志、异常处理
+HTTP 请求封装：统一 base_url、token 注入、日志（脱敏）、异常处理
 所有 api 层都通过它发请求，避免重复写 requests.xxx
 """
+import json
 import requests
 from common.config_loader import ConfigLoader
 from common.logger import Logger
+
+# 需要脱敏的敏感字段（请求体/头/参数中出现即打码）
+_SENSITIVE_KEYS = {"password", "passwd", "oldPassword", "newPassword",
+                  "Authorization", "token", "secret", "accessKey"}
+
+
+def _mask(data):
+    """递归脱敏：把 password / token / Authorization 等字段打码"""
+    if isinstance(data, dict):
+        masked = {}
+        for k, v in data.items():
+            if k in _SENSITIVE_KEYS:
+                masked[k] = "***"
+            else:
+                masked[k] = _mask(v)
+        return masked
+    if isinstance(data, (list, tuple)):
+        return [_mask(i) for i in data]
+    return data
 
 
 class HttpClient:
@@ -25,12 +45,19 @@ class HttpClient:
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
 
-        Logger.get().info(f"{method.upper()} {url} | headers={headers} | body={kwargs.get('json') or kwargs.get('params')}")
+        # 请求体脱敏后打日志（password / token 不落地）
+        payload = kwargs.get("json") or kwargs.get("params")
+        Logger.get().info(
+            f"{method.upper()} {url} | headers={_mask(headers)} | body={_mask(payload)}"
+        )
 
         try:
             resp = self.session.request(
                 method, url, headers=headers, timeout=10, **kwargs
             )
+            # 修复中文乱码：RuoYi 统一返回 UTF-8，requests 默认按 ISO-8859-1 猜测，
+            # 直接强制 utf-8（apparent_encoding 经常猜错，反而更糟）
+            resp.encoding = "utf-8"
             Logger.get().info(f"响应: {resp.status_code} | {resp.text[:500]}")
             return resp
         except Exception as e:

@@ -1,75 +1,72 @@
 # RuoYi-Vue 接口自动化测试框架
 
-## 项目简介
-以开源 **RuoYi-Vue（SpringBoot + Vue 权限后台）** 为被测系统，基于 **Python + Pytest + Requests** 搭建的分层接口自动化回归框架。实现：
-- Fixture 全局登录一次获取 token，所有接口自动携带鉴权
-- YAML 数据驱动，代码与测试数据分离
-- **双重断言**：校验接口返回 + PyMySQL 查询数据库校验数据入库
-- Allure 可视化报告，按模块/Story 标记
+以开源后台系统 **RuoYi-Vue 3.9.x（Spring Boot + Vue）** 为被测对象，基于 **Python + Pytest + Requests + PyMySQL + Allure** 搭建的分层接口自动化回归框架。
 
-## 技术栈
-Python、Pytest、Requests、Allure、PyMySQL、PyYAML
+## 被测系统
+- **RuoYi-Vue 3.9.3**（Spring Boot 后端 `localhost:8080` + MySQL 8 + Redis 7）
+- 测试覆盖：登录鉴权、用户管理、角色管理三个核心模块
 
-## 目录结构
+## 架构
 ```
-ruoyi-api-test/
-├── api/                # 接口封装层：login_api.py user_api.py role_api.py
-├── cases/              # 用例层：test_login.py test_user.py test_role.py
-├── common/             # 工具层：http_client / db_utils / yaml_reader / logger / assert_util / config_loader
-├── data/               # YAML 测试数据（数据驱动）
-├── config/             # 环境配置 base_url / 数据库 / 账号
-├── conftest.py         # 全局 fixture：token 复用、db 连接、脏数据清理
-├── pytest.ini         # pytest 配置
-├── run.py              # 一键执行入口
-├── requirements.txt
-├── report/             # Allure 报告输出
-├── ui/                 # 【拔高】Playwright UI 冒烟（PO 模式）
-│   ├── pages/             # login_page / user_page
-│   └── tests/test_smoke.py # 登录 + 新增用户主流程冒烟
-├── perf/               # 【拔高】JMeter 压测（用户列表梯度并发）
-│   ├── user_list_load.jmx
-│   └── README.md           # 压测步骤 + 性能小结模板
-└── .github/workflows/ci.yml   # 【拔高】push/PR 自动跑 pytest + UI 冒烟
+┌─────────────┐   ┌─────────────┐   ┌─────────────┐
+│  cases/     │──▶│  api/       │──▶│  common/    │
+│  用例层      │   │  接口封装层  │   │  工具层      │
+│ (pytest)    │   │ (URL拼装)   │   │ (HTTP/DB/   │
+└─────────────┘   └─────────────┘   │  YAML/断言)  │
+       │                            └──────┬──────┘
+       ▼                                   │
+  data/*.yaml 测试数据驱动          ┌──────▼──────┐
+                                  │ RuoYi-Vue   │
+                                  │ 后端 + MySQL │
+                                  └─────────────┘
 ```
+三层解耦：接口变动只改 `api/`，测试数据变动只改 `data/*.yaml`，通用工具只动 `common/`。
 
-## 运行步骤
+## 覆盖范围矩阵
+
+| 模块 | 接口 | 用例数 | 关键覆盖 |
+|---|---|---|---|
+| 登录 | `POST /login` | 4 | 成功/密码错/空用户名/不存在用户；**token 非空 + /getInfo 有效性验证** |
+| 用户 | `GET/POST/PUT/DELETE /system/user` | 9 | 列表分页、新增双重断言、**完整闭环(增→查→改→删)**、**权限边界(无token/伪造token)**、参数校验、重复用户名、邮箱/手机号格式 |
+| 角色 | `GET/POST /system/role` | 3 | 列表分页、新增入库、**缺少 menuIds 的 NPE 缺陷复现** |
+
+**双重断言**：每个"新增成功"用例都同时校验 ① 接口返回 code=200 ② PyMySQL 查库确认 user_name/nick_name/status 入库、密码为 BCrypt 密文存储。
+
+## 运行
 ```bash
-# 1. 安装依赖
+# 1. 装依赖（全新 venv）
+python -m venv .venv && .venv\Scripts\activate
 pip install -r requirements.txt
 
-# 2. 启动被测系统 RuoYi-Vue（后端默认 http://localhost:8080），并确认 MySQL 可连
-#    修改 config/config.yaml 中的 base_url、mysql 连接、账号密码
+# 2. 配置：复制模板并填本地值（config.yaml 不入库）
+cp config/config.example.yaml config/config.yaml
+# 或全部用环境变量注入：RUOYI_BASE_URL / RUOYI_ADMIN_PASSWORD / RUOYI_MYSQL_*
 
-# 3. 执行全部用例
-python run.py
+# 3. 启动被测系统（RuoYi 后端 + MySQL + Redis）后执行
+python -m pytest cases -v
 
-# 4. 指定模块执行
-python run.py cases/test_login.py
-
-# 5. 生成并打开 Allure 报告（需先安装 allure 命令行）
+# 4. 生成 Allure 报告
+python -m pytest cases -v --alluredir=report/allure-results --clean-alluredir
 allure generate report/allure-results -o report/allure-report --clean
 allure open report/allure-report
 ```
 
-## 设计亮点（面试重点）
-1. **分层思想**：api 封装、cases 用例、common 工具三层解耦，接口变动只改 api 层
-2. **fixture 鉴权复用**：session 级登录一次，避免每个用例重复登录
-3. **数据驱动**：正向/边界/非法/越权场景全部放 YAML，新增场景无需改代码
-4. **双重断言**：接口返回与数据库结果交叉校验，比纯接口断言更能发现问题
-5. **脏数据清理**：造数后立即删除 sys_user / sys_role，保证可重复执行
+## 已发现并固化的缺陷（docs/bug-report.md）
+| 编号 | 缺陷 | 严重度 |
+|---|---|---|
+| BUG-001 | 新增用户未校验密码长度，可设置 3 位弱口令 | 次要 |
+| BUG-002 | 新增用户未校验手机号格式，可写入纯字母 | 一般 |
+| BUG-003 | 新增角色缺少 menuIds 时后端抛裸 NPE 返回 500 | 一般 |
 
-## 可选拔高包
+三条缺陷均以 `strict xfail` 固化：**真实发请求、真实预期失败**，开发修复后自动转 XPASS→PASS。
 
-### 1. UI 冒烟（Playwright PO 模式）
-```bash
-pip install playwright pytest
-playwright install chromium      # 首版只装 chromium，避免 webkit 系统依赖阻塞
-pytest ui/tests -m ui --tracing=on
-```
-覆盖登录 + 新增用户主流程。面试可讲：UI 自动化维护成本高，故只做核心冒烟。
+## 工程实践
+- **数据隔离**：造数用户名唯一化（时间戳+uuid），`try/finally` 清理，优先调被测删除接口
+- **日志脱敏**：password / token / Authorization 全部打码，不落地明文
+- **配置安全**：本地 config.yaml 不入库，仓库只留 example 模板，敏感项支持环境变量覆盖
+- **CI**：`.github/workflows/ci.yml` 拆两档——框架自测（质量门禁）+ 真实 E2E（需被测系统）
 
-### 2. JMeter 压测
-见 [perf/README.md](perf/README.md)。用户列表接口梯度并发 5→20→50，输出性能小结。
-
-### 3. GitHub Actions CI
-见 `.github/workflows/ci.yml`。push/PR 自动跑 pytest + UI 冒烟，留存 Allure 结果与失败 trace 作为产物，作为简易质量门禁。
+## 边界与不足（诚实说明）
+- UI 冒烟（Playwright `ui/`）与压测（JMeter `perf/`）为拔高包，当前未在真实前端页面跑通全绿，**未计入主用例数**
+- 真实 E2E 的 CI 因被测系统未部署到云端 runner，仍是演示骨架
+- 用例聚焦接口深度与权限边界，未覆盖所有 RuoYi 业务模块（如字典、通知）

@@ -19,3 +19,6 @@ report/allure-results/
 .DS_Store
 .idea/
 .vscode/
+
+# 敏感配置：真实本地配置不入库，仓库只保留 example 模板
+config/config.yaml
