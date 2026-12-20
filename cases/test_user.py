@@ -19,6 +19,7 @@ import allure
 from api.user_api import UserApi
 from common.yaml_reader import load_cases
 from common.assert_util import Assert
+from common.http_client import HttpClient, _mask
 
 cases = load_cases("user_cases.yaml")
 
@@ -92,21 +93,23 @@ class TestUser:
             data = {**data, "userName": _unique_name(data["userName"])}
         user_name = data.get("userName")
 
-        resp = api.add(data)
-        # 先拿返回码；对 xfail 用例这里会因 code=500 != 实际200 而失败→被标记为预期失败
-        body = Assert.json_code(resp, expect["code"], msg=f"[{case_name}] 返回码")
+        # 关键：发请求 + 断言整体包进 try/finally。
+        # xfail 用例断言失败时，后端可能已真的创建了用户，必须在 finally 清理。
+        try:
+            resp = api.add(data)
+            # 先拿返回码；对 xfail 用例这里会因 code=500 != 实际200 而失败→被标记为预期失败
+            body = Assert.json_code(resp, expect["code"], msg=f"[{case_name}] 返回码")
 
-        # 错误场景：同时断言 msg 关键信息，避免把任意 500 误判为"参数校验生效"
-        if expect.get("code") == 500:
-            msg = body.get("msg", "")
-            expect_msg = expect.get("msg")
-            if expect_msg:
-                assert expect_msg in msg, f"[{case_name}] 错误提示不符：实际 msg={msg}"
-            return
+            # 错误场景：同时断言 msg 关键信息，避免把任意 500 误判为"参数校验生效"
+            if expect.get("code") == 500:
+                msg = body.get("msg", "")
+                expect_msg = expect.get("msg")
+                if expect_msg:
+                    assert expect_msg in msg, f"[{case_name}] 错误提示不符：实际 msg={msg}"
+                return
 
-        # 正向成功：双重断言 + 完整清理（API 删除优先）
-        if expect["code"] == 200:
-            try:
+            # 正向成功：双重断言 + 完整清理（API 删除优先）
+            if expect["code"] == 200:
                 row = db.query_one(
                     "SELECT user_name, nick_name, status, password FROM sys_user WHERE user_name=%s",
                     (user_name,),
@@ -118,15 +121,15 @@ class TestUser:
                 # 密码必须是 BCrypt 密文（$2a$ 开头），不能是明文
                 pwd = row.get("password", "")
                 assert pwd.startswith("$2"), f"密码未加密存储，实际={pwd[:10]}..."
-            finally:
-                # 优先调被测删除接口；失败再兜底清库
-                try:
-                    uid_row = db.query_one("SELECT user_id FROM sys_user WHERE user_name=%s", (user_name,))
-                    if uid_row:
-                        api.delete(uid_row["user_id"])
-                except Exception as e:
-                    allure.attach(str(e), name="API删除异常，兜底清库", attachment_type=allure.attachment_type.TEXT)
-                    db.delete("DELETE FROM sys_user WHERE user_name=%s", (user_name,))
+        finally:
+            # 无论断言通过/失败/xfail，都按唯一用户名清理本次造的数
+            try:
+                uid_row = db.query_one("SELECT user_id FROM sys_user WHERE user_name=%s", (user_name,))
+                if uid_row:
+                    api.delete(uid_row["user_id"])
+            except Exception as e:
+                allure.attach(str(e), name="API删除异常，兜底清库", attachment_type=allure.attachment_type.TEXT)
+                db.delete("DELETE FROM sys_user WHERE user_name=%s", (user_name,))
 
     @allure.story("用户完整闭环：新增→查→改→删")
     @allure.severity(allure.severity_level.CRITICAL)
@@ -177,3 +180,69 @@ class TestUser:
                 f"伪造 token 应被拒绝，实际 status={resp.status_code} body={resp.text[:200]}"
         finally:
             http_client.token = saved
+
+    @allure.story("重复用户名新增失败")
+    @allure.severity(allure.severity_level.CRITICAL)
+    def test_duplicate_username(self, http_client, token, db):
+        """
+        重复用户名：先用唯一名造一个用户，再用同样名字新增，应返回 500"已存在"
+        清理：最后统一删掉这个用户
+        """
+        api = UserApi(http_client)
+        user_name = _unique_name("dup")
+        try:
+            # 第一次：新增成功
+            Assert.json_code(api.add({
+                "userName": user_name, "nickName": "重复名", "password": "Test@123456",
+                "email": "dup@ruoyi.com", "phonenumber": "13800000099", "status": "0",
+            }), 200, msg="重复-首次新增")
+            # 第二次：同名再新增，应被拒绝
+            resp = api.add({
+                "userName": user_name, "nickName": "重复名2", "password": "Test@123456",
+            })
+            body = Assert.json_code(resp, 500, msg="重复用户名应返回500")
+            assert "已存在" in body.get("msg", ""), f"重复用户名提示不符: {body.get('msg')}"
+        finally:
+            uid_row = db.query_one("SELECT user_id FROM sys_user WHERE user_name=%s", (user_name,))
+            if uid_row:
+                api.delete(uid_row["user_id"])
+
+    @allure.story("权限边界：普通账号访问管理接口应被拒绝(403)")
+    @allure.severity(allure.severity_level.BLOCKER)
+    def test_normal_user_forbidden(self, http_client, token):
+        """
+        授权校验：创建一个普通只读账号（无新增用户权限），
+        用它的 token 调 POST /system/user/add，应返回 403（无权限）
+        清理：删掉这个普通账号
+        """
+        from api.login_api import LoginApi
+        api = UserApi(http_client)
+        norm_user = _unique_name("normal")
+        try:
+            # 用 admin 造一个普通账号
+            Assert.json_code(api.add({
+                "userName": norm_user, "nickName": "普通账号", "password": "Test@123456",
+                "email": "normal@ruoyi.com", "phonenumber": "13800000088", "status": "0",
+            }), 200, msg="造普通账号")
+            # 普通账号登录（独立 client，不污染共享 token）
+            isolated = HttpClient()
+            norm_resp = LoginApi(isolated).login(norm_user, "Test@123456")
+            norm_body = norm_resp.json()
+            norm_token = norm_body.get("token", "")
+            assert norm_token, f"普通账号登录失败: {_mask(norm_body)}"
+            isolated.set_token(norm_token)
+            # 用普通账号 token 调新增用户接口，应被拒绝
+            resp = UserApi(isolated).add({
+                "userName": _unique_name("hacked"), "nickName": "越权", "password": "Test@123456",
+            })
+            body = resp.json()
+            # RuoYi 无权限通常返回 403 或 code=403
+            assert resp.status_code == 403 or body.get("code") == 403, \
+                f"普通账号应被禁止新增用户，实际 status={resp.status_code} body={body}"
+        finally:
+            from common.db_utils import DbUtils
+            db = DbUtils()
+            uid_row = db.query_one("SELECT user_id FROM sys_user WHERE user_name=%s", (norm_user,))
+            if uid_row:
+                api.delete(uid_row["user_id"])
+            db.close()

@@ -33,8 +33,8 @@ jobs:
       - name: 语法编译检查（所有 .py）
         run: python -m compileall common api cases ui -q
 
-      - name: YAML 数据可解析性检查
-        run: python -c "from common.yaml_reader import load_cases; [load_cases(f) for f in ['login_cases.yaml','user_cases.yaml']]; print('YAML OK')"
+      - name: 纯工具单测（真实质量门禁，不依赖被测系统）
+        run: python -m pytest tests/unit -v
 
   e2e-test:
     name: 接口回归（需被测系统）

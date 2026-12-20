@@ -3,13 +3,17 @@ HTTP 请求封装：统一 base_url、token 注入、日志（脱敏）、异常
 所有 api 层都通过它发请求，避免重复写 requests.xxx
 """
 import json
+import re
 import requests
 from common.config_loader import ConfigLoader
 from common.logger import Logger
 
-# 需要脱敏的敏感字段（请求体/头/参数中出现即打码）
+# 需要脱敏的敏感字段（请求体/头/参数/响应中出现即打码）
 _SENSITIVE_KEYS = {"password", "passwd", "oldPassword", "newPassword",
                   "Authorization", "token", "secret", "accessKey"}
+
+# JWT pattern：eyJ 开头，三段点分（xxxxx.xxxxx.xxxxx）
+_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_\-\.=]+")
 
 
 def _mask(data):
@@ -25,6 +29,18 @@ def _mask(data):
     if isinstance(data, (list, tuple)):
         return [_mask(i) for i in data]
     return data
+
+
+def _mask_response(text):
+    """
+    响应体脱敏：先尝试解析 JSON 复用 _mask()，非 JSON 用正则兜底把 JWT 打码
+    """
+    try:
+        obj = json.loads(text)
+        return json.dumps(_mask(obj), ensure_ascii=False)
+    except (ValueError, TypeError):
+        # 非 JSON（或截断），用正则把 JWT 打码兜底
+        return _JWT_RE.sub("eyJ***", text)
 
 
 class HttpClient:
@@ -58,7 +74,9 @@ class HttpClient:
             # 修复中文乱码：RuoYi 统一返回 UTF-8，requests 默认按 ISO-8859-1 猜测，
             # 直接强制 utf-8（apparent_encoding 经常猜错，反而更糟）
             resp.encoding = "utf-8"
-            Logger.get().info(f"响应: {resp.status_code} | {resp.text[:500]}")
+            # 响应脱敏：先尝试解析 JSON 复用 _mask()（能把 token 字段打码），
+            # 非 JSON 响应用正则兜底（JWT 形如 eyJxxx.xxx.xxx）
+            Logger.get().info(f"响应: {resp.status_code} | {_mask_response(resp.text[:500])}")
             return resp
         except Exception as e:
             Logger.get().error(f"请求异常: {e}")

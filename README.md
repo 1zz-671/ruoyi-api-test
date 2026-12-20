@@ -27,8 +27,10 @@
 | 模块 | 接口 | 用例数 | 关键覆盖 |
 |---|---|---|---|
 | 登录 | `POST /login` | 4 | 成功/密码错/空用户名/不存在用户；**token 非空 + /getInfo 有效性验证** |
-| 用户 | `GET/POST/PUT/DELETE /system/user` | 9 | 列表分页、新增双重断言、**完整闭环(增→查→改→删)**、**权限边界(无token/伪造token)**、参数校验、重复用户名、邮箱/手机号格式 |
-| 角色 | `GET/POST /system/role` | 3 | 列表分页、新增入库、**缺少 menuIds 的 NPE 缺陷复现** |
+| 用户 | `GET/POST/PUT/DELETE /system/user` | 10 | 列表字段(rows/total)、新增双重断言、**完整闭环(增→查→改→删)**、**权限边界(无token/伪造token/普通账号越权403)**、参数校验(空名/邮箱/手机号)、**重复用户名** |
+| 角色 | `GET/POST /system/role` | 3 | 列表字段、新增入库校验、**缺少 menuIds 的 NPE 缺陷复现** |
+
+**总计 17 条用例（14 passed + 3 xfailed），另有 13 条纯工具单测（tests/unit，不依赖被测系统）。**
 
 **双重断言**：每个"新增成功"用例都同时校验 ① 接口返回 code=200 ② PyMySQL 查库确认 user_name/nick_name/status 入库、密码为 BCrypt 密文存储。
 
@@ -40,7 +42,8 @@ pip install -r requirements.txt
 
 # 2. 配置：复制模板并填本地值（config.yaml 不入库）
 cp config/config.example.yaml config/config.yaml
-# 或全部用环境变量注入：RUOYI_BASE_URL / RUOYI_ADMIN_PASSWORD / RUOYI_MYSQL_*
+# 环境变量可覆盖模板中的敏感值（如 RUOYI_ADMIN_PASSWORD / RUOYI_MYSQL_PASSWORD），
+# 但仍需存在 config.yaml 文件作为基础配置，不能完全无文件启动。
 
 # 3. 启动被测系统（RuoYi 后端 + MySQL + Redis）后执行
 python -m pytest cases -v
