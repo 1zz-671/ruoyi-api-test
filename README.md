@@ -27,10 +27,10 @@
 | 模块 | 接口 | 用例数 | 关键覆盖 |
 |---|---|---|---|
 | 登录 | `POST /login` | 4 | 成功/密码错/空用户名/不存在用户；**token 非空 + /getInfo 有效性验证** |
-| 用户 | `GET/POST/PUT/DELETE /system/user` | 10 | 列表字段(rows/total)、新增双重断言、**完整闭环(增→查→改→删)**、**权限边界(无token/伪造token/普通账号越权403)**、参数校验(空名/邮箱/手机号)、**重复用户名** |
+| 用户 | `GET/POST/PUT/DELETE /system/user` | 12 | 列表字段、新增双重断言、**完整闭环(增→查→改→删)**、**权限边界(无token/伪造token/普通账号403)**、**水平越权(IDOR)**、**批量赋值(Mass Assignment)**、参数校验、重复用户名 |
 | 角色 | `GET/POST /system/role` | 3 | 列表字段、新增入库校验、**缺少 menuIds 的 NPE 缺陷复现** |
 
-**总计 17 条用例（14 passed + 3 xfailed），另有 13 条纯工具单测（tests/unit，不依赖被测系统）。**
+**总计 19 条用例（15 passed + 4 xfailed），另有 13 条纯工具单测（tests/unit，不依赖被测系统）。**
 
 **双重断言**：每个"新增成功"用例都同时校验 ① 接口返回 code=200 ② PyMySQL 查库确认 user_name/nick_name/status 入库、密码为 BCrypt 密文存储。
 
@@ -60,8 +60,11 @@ allure open report/allure-report
 | BUG-001 | 新增用户未校验密码长度，可设置 3 位弱口令 | 次要 |
 | BUG-002 | 新增用户未校验手机号格式，可写入纯字母 | 一般 |
 | BUG-003 | 新增角色缺少 menuIds 时后端抛裸 NPE 返回 500 | 一般 |
+| BUG-004 | 新增用户未过滤 userId，前端传的主键被直接写入（批量赋值） | 高（安全） |
 
-三条缺陷均以 `strict xfail` 固化：**真实发请求、真实预期失败**，开发修复后自动转 XPASS→PASS。
+四条缺陷均以 `strict xfail` 固化：**真实发请求、真实预期失败**，开发修复后自动转 XPASS→PASS。
+
+**安全专项实证**：水平越权（IDOR）实测普通账号被 403 拦截、未泄露他人详情（后端此项控制有效）；批量赋值测试暴露了 BUG-004 主键可篡改问题。
 
 ## 工程实践
 - **数据隔离**：造数用户名唯一化（时间戳+uuid），`try/finally` 清理，优先调被测删除接口

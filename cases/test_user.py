@@ -246,3 +246,92 @@ class TestUser:
             if uid_row:
                 api.delete(uid_row["user_id"])
             db.close()
+
+    @allure.story("水平越权：普通账号尝试查看他人用户详情")
+    @allure.severity(allure.severity_level.BLOCKER)
+    def test_horizontal_escalation(self, http_client, token, db):
+        """
+        水平越权测试（IDOR）：
+        造一个目标用户 B（admin 创建），再造普通账号 A 并用 A 的 token
+        调 GET /system/user/{B的id}，验证后端是否拦截。
+        真实行为两种都可接受：
+          - 返回 403（管理接口已拦，普通账号根本看不了任何用户详情）→ 通过
+          - 返回 200 且能拿到 B 的 userName → 水平越权成立，记为缺陷
+        """
+        from api.login_api import LoginApi
+        api = UserApi(http_client)
+        target_b = _unique_name("targetB")
+        norm_a = _unique_name("normalA")
+        try:
+            # 1. admin 造目标用户 B
+            Assert.json_code(api.add({
+                "userName": target_b, "nickName": "目标B", "password": "Test@123456",
+                "email": "b@ruoyi.com", "phonenumber": "13800000077", "status": "0",
+            }), 200, msg="造目标用户B")
+            b_id = db.query_one("SELECT user_id FROM sys_user WHERE user_name=%s", (target_b,))["user_id"]
+            # 2. admin 再造普通账号 A
+            Assert.json_code(api.add({
+                "userName": norm_a, "nickName": "普通A", "password": "Test@123456",
+                "email": "a@ruoyi.com", "phonenumber": "13800000066", "status": "0",
+            }), 200, msg="造普通账号A")
+            # 3. 普通账号 A 登录
+            isolated = HttpClient()
+            a_token = LoginApi(isolated).login(norm_a, "Test@123456").json().get("token", "")
+            assert a_token, f"普通A登录失败"
+            isolated.set_token(a_token)
+            # 4. A 拿 token 去查 B 的详情
+            resp = UserApi(isolated).get(b_id)
+            body = resp.json()
+            # 期望：要么被 403 拦截，要么后端返回的 data 里不含 B 的敏感信息
+            blocked = resp.status_code == 403 or body.get("code") == 403
+            leaked = body.get("code") == 200 and body.get("data", {}).get("userName") == target_b
+            assert blocked or not leaked, \
+                f"水平越权：普通账号A能查到目标用户B详情(IDOR成立) status={resp.status_code} body={body}"
+        finally:
+            for uname in (target_b, norm_a):
+                row = db.query_one("SELECT user_id FROM sys_user WHERE user_name=%s", (uname,))
+                if row:
+                    try:
+                        api.delete(row["user_id"])
+                    except Exception:
+                        pass
+
+    @allure.story("批量赋值：新增时偷传敏感字段是否被后端接收")
+    @allure.severity(allure.severity_level.CRITICAL)
+    @pytest.mark.xfail(strict=True, reason="已知缺陷BUG-004：RuoYi新增用户未过滤userId,前端传的主键被直接写入")
+    def test_mass_assignment(self, http_client, token, db):
+        """
+        过度参数化（Mass Assignment）测试：
+        新增用户的请求体里偷偷传 admin=true / delFlag=1 / userId=99999 / roleIds=[1]，
+        验证后端是否忽略这些不该由前端决定的字段。
+        已发现真实缺陷 BUG-004：RuoYi 后端未过滤 userId，
+        请求体里的 userId=99999 被直接写入主键（绕过自增）。
+        （del_flag / user_type 字段后端正确忽略，只有 userId 被恶意写入）
+        """
+        api = UserApi(http_client)
+        user_name = _unique_name("mass")
+        try:
+            resp = api.add({
+                "userName": user_name, "nickName": "批量赋值", "password": "Test@123456",
+                "email": "mass@ruoyi.com", "phonenumber": "13800000055", "status": "0",
+                # 恶意夹带：前端不该传、后端不该接收的字段
+                "admin": True, "delFlag": "1", "userId": 99999, "roleIds": [1],
+            })
+            Assert.json_code(resp, 200, msg="批量赋值-新增")
+            # 校验：这些恶意字段有没有被落到库里（sys_user 无 admin 列，
+            # admin 身份由后端按 user_id=1 判断；故校验真实存在的可篡改列：del_flag / user_type / user_id）
+            row = db.query_one(
+                "SELECT del_flag, user_type, user_id FROM sys_user WHERE user_name=%s", (user_name,)
+            )
+            assert row, "新增后库中应存在该用户"
+            assert row["del_flag"] == "0", f"批量赋值：del_flag 被恶意写成 1! {row}"
+            assert row["user_type"] == "00", f"批量赋值：user_type 被恶意改写! {row}"
+            # userId 不应被请求体里的 99999 覆盖（应是自增真实 id）
+            assert row["user_id"] != 99999, f"批量赋值：userId 被篡改! {row}"
+        finally:
+            row = db.query_one("SELECT user_id FROM sys_user WHERE user_name=%s", (user_name,))
+            if row:
+                try:
+                    api.delete(row["user_id"])
+                except Exception:
+                    pass

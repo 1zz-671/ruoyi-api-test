@@ -63,7 +63,27 @@
 
 ---
 
+## BUG-004｜新增用户未过滤 userId，前端传的主键被直接写入（批量赋值 / Mass Assignment）
+
+| 字段 | 内容 |
+|---|---|
+| **缺陷标题** | `POST /system/user` 请求体里传 `userId` 会被当作主键写入，绕过数据库自增 |
+| **所属模块** | 系统管理 / 用户管理 |
+| **接口** | `POST /system/user` |
+| **严重程度** | 高（安全：可篡改主键、可能造成主键冲突或覆盖既有数据） |
+| **优先级** | 高 |
+| **前置条件** | 已登录，获取有效 token |
+| **复现步骤** | 1. 携带 admin token 调用 `POST /system/user`<br>2. 请求体传 `{"userName":"x","password":"...","userId":99999}`<br>3. 观察返回并查库 |
+| **预期结果** | 后端忽略请求体中的 `userId`，用数据库自增主键写入 |
+| **实际结果** | `user_id=99999` 被直接写入主键（绕过自增）。实测 `del_flag`、`user_type` 等字段后端正确忽略，唯独 `userId` 未过滤 |
+| **自动化用例** | `cases/test_user.py::test_mass_assignment`（strict xfail 标记） |
+| **发现方式** | 批量赋值（过度参数化）安全测试：故意在请求体夹带 `admin`/`delFlag`/`userId`/`roleIds`，逐字段核对落库值 |
+| **建议修复** | 后端新增用户实体上对 `userId` 加 `@JsonIgnore`，或在 Service 层显式置空后再插入 |
+
+---
+
 ## 备注
 
-- 对比验证：**用户名为空**的场景（`userName=""`）能正确触发后端 `MethodArgumentNotValidException` 返回 500，说明框架校验机制存在，但**密码长度、手机号格式、角色 menuIds 三处校验/兜底缺失**。
-- 三条缺陷均已在自动化用例中以 `strict xfail` 标记：真实执行请求、真实预期失败，不阻塞 CI 流水线；开发修复后对应用例将转为 XPASS → PASS。
+- 对比验证：**用户名为空**的场景（`userName=""`）能正确触发后端 `MethodArgumentNotValidException` 返回 500，说明框架校验机制存在，但**密码长度、手机号格式、角色 menuIds、用户 userId 四处校验/兜底缺失**。
+- 四条缺陷均已在自动化用例中以 `strict xfail` 标记：真实执行请求、真实预期失败，不阻塞 CI 流水线；开发修复后对应用例将转为 XPASS → PASS。
+- 安全专项：`test_horizontal_escalation`（水平越权 IDOR）实测普通账号被 403 拦截、未泄露他人详情，后端此项安全控制有效；`test_mass_assignment` 则暴露了 BUG-004。
