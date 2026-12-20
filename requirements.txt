@@ -1,6 +1,8 @@
 # RuoYi-Vue 接口自动化测试框架依赖
 # 安装：pip install -r requirements.txt
-# 版本已与 .venv 实测环境对齐（2026-12）
+# 主依赖（pytest/requests/allure/PyMySQL/PyYAML）已与 .venv 实测跑通（2026-12）
+# UI 依赖（playwright）为可选拔高包，主 venv 未安装，因 UI 冒烟尚未跑通，
+#    若要跑 ui/tests 需另行 pip install playwright && playwright install chromium
 
 pytest==8.2.2            # 测试框架，支持 fixture、参数化
 requests==2.32.3         # HTTP 请求库
@@ -8,6 +10,6 @@ allure-pytest==2.16.2   # Allure 报告集成（2.13.2 与 pytest8 不兼容，�
 PyMySQL==1.1.1           # MySQL 数据库校验（数据入库双重断言）
 PyYAML==6.0.1            # YAML 测试数据读取（数据驱动）
 
-# UI 冒烟（拔高包，可选；装了才能跑 ui/tests）
-playwright==1.48.0
-pytest-playwright==0.6.2
+# UI 冒烟（拔高包，可选，主 venv 未安装）
+# playwright==1.48.0
+# pytest-playwright==0.6.2
